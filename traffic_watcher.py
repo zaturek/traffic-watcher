@@ -56,7 +56,7 @@ async def fetch_and_parse_ndw() -> dict:
                 if "measurementsite" in localname(el.tag) and "table" not in localname(el.tag):
                     sid = el.attrib.get("id", "")
                     road_m = re.search(r"(?<![A-Za-z])([AEN]\d{1,3})_", sid) or re.search(r"(?<![A-Za-z])([AEN]\d{1,3})$", sid)
-                    road = road_m.group(0) if road_m else ""
+                    road = (road_m.group(1) if road_m else "")
                     seg = ""
                     for ch in el.iter():
                         ct = (ch.text or "").strip()
@@ -77,6 +77,7 @@ async def fetch_and_parse_ndw() -> dict:
             out["errors"].append(f"config: {e}")
 
         # 2) data: sitemeasurements -> traveltime per site ref
+        refs_seen = []
         try:
             data = await download(http, FEEDS["reistijden_data"])
             for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
@@ -91,6 +92,7 @@ async def fetch_and_parse_ndw() -> dict:
                                 tt = int(float(ct))
                             except ValueError:
                                 pass
+                    refs_seen.append(ref)
                     info = site_map.get(ref, {})
                     road = info.get("road", "")
                     if ref and any(road.startswith(w) for w in WATCH_ROADS):
@@ -119,6 +121,9 @@ async def fetch_and_parse_ndw() -> dict:
     out["planned_works"] = sorted(set(out["planned_works"]))[:40]
     roads = [v for v in site_map.values() if v["road"]]
     out["site_map_size"] = len(site_map)
+    out["refs_seen"] = len(refs_seen)
+    out["ref_samples"] = refs_seen[:5]
+    out["refs_in_map"] = sum(1 for r in refs_seen if r in site_map)
     out["road_count"] = len(roads)
     out["road_samples"] = roads[:15]
     ids = list(site_map.keys())
