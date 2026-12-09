@@ -185,13 +185,16 @@ class TrafficWatchWorkflow:
         summary["computed_eta_min"] = round(total_s / 60)
         summary["computed_delay_min"] = round(total_s / 60) - 17
         if input.run_label == "debug":
+            segs = summary.get("segments", [])
             by = {}
-            for x in summary.get("segments", []):
+            for x in segs:
                 r = x["road"]; by.setdefault(r, [0, 0]); by[r][0] += 1; by[r][1] += x.get("live_seconds") or 0
-            summary["by_road"] = by
-            summary["big"] = [x for x in summary["segments"] if (x.get("live_seconds") or 0) > 300]
-            summary["segments"] = summary["segments"][:5]
-            return json.dumps(summary, ensure_ascii=False)[:3000]
+            return json.dumps({
+                "by_road": by, "eta_min": summary.get("computed_eta_min"),
+                "delay_min": summary.get("computed_delay_min"), "n": len(segs),
+                "big": [f"{x['road']}:{x['segment']}={x.get('live_seconds')}" for x in segs if (x.get("live_seconds") or 0) > 300],
+                "errors": summary.get("errors"),
+            }, ensure_ascii=False)[:2500]
         advice = await judge_traffic(summary, input.run_label)
         result = await push_ntfy(advice)
         return f"{advice}\n[{result}]"
