@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 import httpx
 from pydantic import BaseModel
 import mistralai.workflows as workflows
-from mistralai import Mistral
+from mistralai.client import Mistral
 
 NDW_BASE = "https://opendata.ndw.nu"
 FEEDS = {
