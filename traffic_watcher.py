@@ -51,6 +51,12 @@ async def fetch_and_parse_ndw() -> dict:
             try:
                 for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
                     ln = localname(el.tag)
+                    if name == "reistijden":
+                        diag = out.setdefault("diag", {"tags": {}, "roadlike": []})
+                        diag["tags"][ln] = diag["tags"].get(ln, 0) + 1
+                        t2 = (el.text or "").strip()
+                        if t2 and re.match(r"^[AENM]\\s?\\d{1,3}$", t2, re.IGNORECASE) and len(diag["roadlike"]) < 30:
+                            diag["roadlike"].append(t2)
                     if name == "reistijden" and "measurementsite" in ln:
                         rec = {}
                         for ch in el.iter():
