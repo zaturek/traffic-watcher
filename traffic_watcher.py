@@ -85,8 +85,8 @@ async def fetch_and_parse_ndw() -> dict:
                     ref, tt = "", None
                     for ch in el.iter():
                         cl, ct = localname(ch.tag), (ch.text or "").strip()
-                        if cl == "measurementsitereference" and ct:
-                            ref = ct
+                        if cl == "measurementsitereference":
+                            ref = ct or ch.attrib.get("ref") or ch.attrib.get("id") or ch.attrib.get("targetId") or ""
                         elif cl == "traveltime" and tt is None and ct:
                             try:
                                 tt = int(float(ct))
