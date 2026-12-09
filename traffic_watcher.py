@@ -17,12 +17,13 @@ FEEDS = {
     "werken": f"{NDW_BASE}/planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz",
 }
 WATCH_ROADS = ("A22", "A9", "N205", "N203")
+EXCLUDE_SEG = ("Alkmaar", "afrit", "oprit", "toerit")  # not on Beverwijk->Schiphol route
 ROAD_RE = re.compile(r"^[AENM]\s?\d{1,3}$", re.IGNORECASE)
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 
 SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary of live Dutch road data:
-- segments: live travel time per road segment on Istvan's commute (Hendrik Mandeweg, Beverwijk -> Schipholweg, Boesingheliede): road, segment, live_seconds, on A22/A9/N205 plus ring N203/A9 Haarlem/IJmuiden
+- segments: live travel time per road segment on Istvan's commute (Hendrik Mandeweg, Beverwijk -> Schipholweg, Boesingheliede): road, segment, live_seconds, on the route Beverwijk->Schiphol: A22, A9 southbound (Velsen/Haarlem), N205/N203; A9 Alkmaar is NOT on the route
 - incidents: current incidents/closures (incl. tunnels)
 - planned_works: roadworks/events planned in coming 7 days near these roads
 - errors: any feed errors
@@ -96,8 +97,9 @@ async def fetch_and_parse_ndw() -> dict:
                     refs_seen.append(ref)
                     info = site_map.get(ref, {})
                     road = info.get("road", "")
-                    if ref and any(road.startswith(w) for w in WATCH_ROADS):
-                        out["segments"].append({"road": road, "segment": info.get("segment", ref), "live_seconds": tt})
+                    seg_id = info.get("segment", ref)
+                    if ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG):
+                        out["segments"].append({"road": road, "segment": seg_id, "live_seconds": tt})
                     el.clear()
         except Exception as e:
             out["errors"].append(f"reistijden: {e}")
