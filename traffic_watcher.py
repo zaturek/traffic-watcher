@@ -55,15 +55,15 @@ async def fetch_and_parse_ndw() -> dict:
             for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
                 if "measurementsite" in localname(el.tag) and "table" not in localname(el.tag):
                     sid = el.attrib.get("id", "")
-                    road, seg = "", ""
+                    road_m = re.search(r"[AENM]\d{1,3}", sid)
+                    road = road_m.group(0) if road_m else ""
+                    seg = ""
                     for ch in el.iter():
                         ct = (ch.text or "").strip()
                         if not ct:
                             continue
                         cl = localname(ch.tag)
-                        if ROAD_RE.match(ct):
-                            road = road or ct.upper().replace(" ", "")
-                        elif cl in ("description", "roadname", "locationdescription") and not seg:
+                        if cl == "value" and road and road in ct and not seg:
                             seg = ct[:120]
                     if sid:
                         site_map[sid] = {"road": road, "segment": seg or sid}
