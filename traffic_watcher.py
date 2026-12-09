@@ -111,7 +111,10 @@ async def fetch_and_parse_ndw() -> dict:
     out["segments"] = out["segments"][:200]
     out["incidents"] = sorted(set(out["incidents"]))[:40]
     out["planned_works"] = sorted(set(out["planned_works"]))[:40]
+    roads = [v for v in site_map.values() if v["road"]]
     out["site_map_size"] = len(site_map)
+    out["road_count"] = len(roads)
+    out["road_samples"] = roads[:15]
     return out
 
 
