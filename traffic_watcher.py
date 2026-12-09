@@ -102,7 +102,7 @@ async def push_ntfy(message: str) -> str:
     return "pushed"
 
 
-@workflows.workflow.unsafe.imports_pass_through()
+@workflows.workflow.unsafe.imports_passed_through()
 @workflows.workflow.define(name="traffic-watch")
 class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
