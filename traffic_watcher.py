@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary 
 - planned_works: roadworks/events planned in coming 7 days near these roads
 - errors: any feed errors
 - route: main route 17.5 km, free-flow ~17 min
-Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. For A9, only count segments with "Li" in the id (southbound, your way home from Beverwijk); ignore "Re" segments. ETA = sum of live_seconds of counted segments (convert to minutes). Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
+computed_eta_min and computed_delay_min are precomputed: ETA in minutes and extra delay vs the normal 17 min. Do NOT recompute; use these numbers. Tasks: 1) Report ETA and delay. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. For A9, only count segments with "Li" in the id (southbound, your way home from Beverwijk); ignore "Re" segments. ETA = sum of live_seconds of counted segments (convert to minutes). Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
 
 
 def localname(tag):
@@ -178,6 +178,9 @@ class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
         summary = await fetch_and_parse_ndw()
+        total_s = sum(x.get("live_seconds") or 0 for x in summary.get("segments", []))
+        summary["computed_eta_min"] = round(total_s / 60)
+        summary["computed_delay_min"] = round(total_s / 60) - 17
         if input.run_label == "debug":
             return json.dumps(summary, ensure_ascii=False)[:3000]
         advice = await judge_traffic(summary, input.run_label)
