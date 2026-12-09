@@ -17,7 +17,8 @@ FEEDS = {
     "werken": f"{NDW_BASE}/planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz",
 }
 WATCH_ROADS = ("A22", "A9", "N205", "N203")
-EXCLUDE_SEG = ("Alkmaar", "afrit", "oprit", "toerit")  # not on Beverwijk->Schiphol route
+EXCLUDE_SEG = ("Alkmaar", "Diemen", "Amstel", "Weesp", "Muiden", "afrit", "oprit", "toerit")
+ROUTE_TOKENS = ("A22", "Velsen", "Haarlem", "Zwanenburg", "Halfweg", "Badhoevedorp", "Schiphol", "N205", "N203", "N200", "Amstelveen", "Holendrecht", "Ouderkerk", "Zaandam", "N512")
 ROAD_RE = re.compile(r"^[AENM]\s?\d{1,3}$", re.IGNORECASE)
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
@@ -109,8 +110,8 @@ async def fetch_and_parse_ndw() -> dict:
                     seg_id = info.get("segment", ref)
                     if road == "A9" and "Re" in seg_id:
                         pass  # other direction, not on the way home
-                    elif ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG):
-                        out["segments"].append({"road": road, "segment": seg_id, "live_seconds": tt})
+                    elif ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG) and any(t.lower() in seg_id.lower() for t in ROUTE_TOKENS):
+                        out["segments"].append({"road": road, "segment": seg_id, "live_seconds": min(tt, 1200) if tt else tt})
                     el.clear()
         except Exception as e:
             out["errors"].append(f"reistijden: {e}")
