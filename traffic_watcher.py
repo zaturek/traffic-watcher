@@ -107,9 +107,9 @@ async def fetch_and_parse_ndw() -> dict:
                     info = site_map.get(ref, {})
                     road = info.get("road", "")
                     seg_id = info.get("segment", ref)
-                    if ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG):
-                        if road == "A9" and "Re" in seg_id and not any("Li" in x["segment"] for x in out["segments"] if x["road"] == "A9" and x["segment"].replace("Re", "Li") == seg_id.replace("Li", "Re")):
-                            pass  # keep both; agent picks direction
+                    if road == "A9" and "Re" in seg_id:
+                        pass  # other direction, not on the way home
+                    elif ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG):
                         out["segments"].append({"road": road, "segment": seg_id, "live_seconds": tt})
                     el.clear()
         except Exception as e:
