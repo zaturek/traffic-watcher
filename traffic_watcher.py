@@ -113,7 +113,7 @@ async def push_ntfy(message: str) -> str:
 
 @workflows.workflow.define(name="traffic-watch")
 class TrafficWatchWorkflow:
-       @workflows.workflow.entrypoint
+   @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
         summary = await fetch_and_parse_ndw()
         if input.run_label == "debug":
