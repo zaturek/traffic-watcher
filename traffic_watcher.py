@@ -1,4 +1,5 @@
 import asyncio, gzip, io, json, os, re
+from datetime import datetime, timedelta, timezone
 import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel
@@ -26,7 +27,7 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary 
 - planned_works: roadworks/events planned in coming 7 days near these roads
 - errors: any feed errors
 - route: main route 17.5 km, free-flow ~17 min
-Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
+Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
 
 
 def localname(tag):
@@ -135,7 +136,8 @@ async def fetch_and_parse_ndw() -> dict:
 @workflows.activity()
 async def judge_traffic(summary: dict, run_label: str) -> str:
     client = get_mistral_client()
-    payload = {"run": run_label, **summary}
+    now_local = datetime.now(timezone(timedelta(hours=1))).strftime("%Y-%m-%d %H:%M")
+    payload = {"run": run_label, "now": now_local, **summary}
     resp = client.chat.complete(
         model=MODEL,
         messages=[
