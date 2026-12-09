@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 import httpx
 from pydantic import BaseModel
 import mistralai.workflows as workflows
-from mistralai.client import Mistral
+from mistralai.workflows.client import get_mistral_client
 
 NDW_BASE = "https://opendata.ndw.nu"
 FEEDS = {
@@ -78,7 +78,7 @@ async def fetch_and_parse_ndw() -> dict:
 
 @workflows.activity()
 async def judge_traffic(summary: dict, run_label: str) -> str:
-    client = Mistral()
+    client = get_mistral_client()
     payload = {"run": run_label, **summary}
     resp = client.chat.complete(
         model=MODEL,
@@ -102,6 +102,7 @@ async def push_ntfy(message: str) -> str:
     return "pushed"
 
 
+@workflows.workflow.unsafe.imports_pass_through()
 @workflows.workflow.define(name="traffic-watch")
 class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
@@ -109,11 +110,12 @@ class TrafficWatchWorkflow:
         summary = await fetch_and_parse_ndw()
         advice = await judge_traffic(summary, input.run_label)
         result = await push_ntfy(advice)
-        return f"{advice}\\n[{result}]"
+        return f"{advice}\n[{result}]"
 
 
 async def main():
     await workflows.run_worker([TrafficWatchWorkflow])
+
 
 if __name__ == "__main__":
     asyncio.run(main())
