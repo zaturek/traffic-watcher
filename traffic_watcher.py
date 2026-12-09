@@ -1,0 +1,121 @@
+import asyncio, gzip, json, os
+import xml.etree.ElementTree as ET
+
+import httpx
+from pydantic import BaseModel
+import mistralai.workflows as workflows
+from mistralai import Mistral
+
+NDW_BASE = "https://opendata.ndw.nu"
+FEEDS = {
+    "actueel_beeld": f"{NDW_BASE}/actueel_beeld.xml.gz",
+    "reistijden": f"{NDW_BASE}/reistijden_meetgegevens.xml.gz",
+    "werken": f"{NDW_BASE}/planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz",
+}
+WATCH_ROADS = ("A22", "A9", "N205", "N203")
+MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
+
+SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary of live Dutch road data:
+- segments: live travel time per road segment on Istvan's commute (Hendrik Mandeweg, Beverwijk -> Schipholweg, Boesingheliede): road, segment, live_seconds, on A22/A9/N205 plus ring N203/A9 Haarlem/IJmuiden
+- incidents: current incidents/closures (incl. tunnels)
+- planned_works: roadworks/events planned in coming 7 days near these roads
+- route: main route 17.5 km, free-flow ~17 min
+Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
+
+
+def localname(tag):
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+class TrafficInput(BaseModel):
+    run_label: str = "morning"
+
+
+@workflows.activity()
+async def fetch_and_parse_ndw() -> dict:
+    out = {"segments": [], "incidents": [], "planned_works": []}
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as http:
+        for name, url in FEEDS.items():
+            r = await http.get(url)
+            r.raise_for_status()
+            root = ET.fromstring(gzip.decompress(r.content).decode("utf-8", errors="replace"))
+            if name == "reistijden":
+                for el in root.iter():
+                    if localname(el.tag) in ("measurementSiteRecord", "elaboratedData"):
+                        rec = {}
+                        for ch in el.iter():
+                            ln, txt = localname(ch.tag), (ch.text or "").strip()
+                            if not txt:
+                                continue
+                            if ln in ("road", "roadName"):
+                                rec["road"] = txt
+                            elif ln in ("location", "siteName", "description"):
+                                rec.setdefault("segment", txt[:120])
+                            elif ln in ("travelTime", "traveltime"):
+                                try:
+                                    rec["live_seconds"] = int(float(txt))
+                                except ValueError:
+                                    pass
+                        road = rec.get("road", "")
+                        if any(road.startswith(w) for w in WATCH_ROADS):
+                            rec.setdefault("segment", road)
+                            out["segments"].append(rec)
+            else:
+                for el in root.iter():
+                    txt = (el.text or "").strip()
+                    if not txt:
+                        continue
+                    ln = localname(el.tag)
+                    if ln in ("situationRecord", "incident", "abnormalTraffic", "roadworks", "obstruction"):
+                        out["incidents"].append(txt[:200])
+                    elif any(w in txt for w in WATCH_ROADS) and ln in ("comment", "description", "worksDescription"):
+                        out["planned_works"].append(txt[:200])
+    out["incidents"] = sorted(set(out["incidents"]))[:40]
+    out["planned_works"] = sorted(set(out["planned_works"]))[:40]
+    return out
+
+
+@workflows.activity()
+async def judge_traffic(summary: dict, run_label: str) -> str:
+    client = Mistral()
+    payload = {"run": run_label, **summary}
+    resp = client.chat.complete(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ],
+        temperature=0.2,
+    )
+    return resp.choices[0].message.content.strip()
+
+
+@workflows.activity()
+async def push_ntfy(message: str) -> str:
+    if not NTFY_TOPIC:
+        return "NTFY_TOPIC not set; logged only"
+    async with httpx.AsyncClient(timeout=30) as http:
+        r = await http.post(f"https://ntfy.sh/{NTFY_TOPIC}", content=message.encode(),
+                            headers={"Title": "Verkeer watcher", "Priority": "4"})
+        r.raise_for_status()
+    return "pushed"
+
+
+@workflows.workflow.define(name="traffic-watch")
+class TrafficWatchWorkflow:
+    @workflows.workflow.entrypoint
+    async def run(self, input: TrafficInput) -> str:
+        summary = await fetch_and_parse_ndw()
+        advice = await judge_traffic(summary, input.run_label)
+        result = await push_ntfy(advice)
+        return f"{advice}\\n[{result}]"
+
+
+async def main():
+    client = workflows.WorkflowsClient()
+    await client.run_worker([TrafficWatchWorkflow])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
