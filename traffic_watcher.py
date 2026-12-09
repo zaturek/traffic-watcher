@@ -1,4 +1,4 @@
-import asyncio, gzip, json, os
+import asyncio, gzip, io, json, os
 import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel
@@ -36,43 +36,48 @@ class TrafficInput(BaseModel):
 
 @workflows.activity()
 async def fetch_and_parse_ndw() -> dict:
-    out = {"segments": [], "incidents": [], "planned_works": []}
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as http:
+    out = {"segments": [], "incidents": [], "planned_works": [], "errors": []}
+    async with httpx.AsyncClient(timeout=120, follow_redirects=True) as http:
         for name, url in FEEDS.items():
-            r = await http.get(url)
-            r.raise_for_status()
-            root = ET.fromstring(gzip.decompress(r.content).decode("utf-8", errors="replace"))
-            if name == "reistijden":
-                for el in root.iter():
-                    if localname(el.tag) in ("measurementSiteRecord", "elaboratedData"):
+            try:
+                r = await http.get(url)
+                r.raise_for_status()
+                data = gzip.decompress(r.content)
+            except Exception as e:
+                out["errors"].append(f"{name} download: {e}")
+                continue
+            try:
+                for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
+                    ln = localname(el.tag)
+                    txt = (el.text or "").strip()
+                    if name == "reistijden" and ln in ("measurementSiteRecord", "elaboratedData"):
                         rec = {}
                         for ch in el.iter():
-                            ln, txt = localname(ch.tag), (ch.text or "").strip()
-                            if not txt:
+                            cl, ct = localname(ch.tag), (ch.text or "").strip()
+                            if not ct:
                                 continue
-                            if ln in ("road", "roadName"):
-                                rec["road"] = txt
-                            elif ln in ("location", "siteName", "description"):
-                                rec.setdefault("segment", txt[:120])
-                            elif ln in ("travelTime", "traveltime"):
+                            if cl in ("road", "roadName"):
+                                rec["road"] = ct
+                            elif cl in ("location", "siteName", "description"):
+                                rec.setdefault("segment", ct[:120])
+                            elif cl in ("travelTime", "traveltime"):
                                 try:
-                                    rec["live_seconds"] = int(float(txt))
+                                    rec["live_seconds"] = int(float(ct))
                                 except ValueError:
                                     pass
                         road = rec.get("road", "")
                         if any(road.startswith(w) for w in WATCH_ROADS):
                             rec.setdefault("segment", road)
                             out["segments"].append(rec)
-            else:
-                for el in root.iter():
-                    txt = (el.text or "").strip()
-                    if not txt:
-                        continue
-                    ln = localname(el.tag)
-                    if ln in ("situationRecord", "incident", "abnormalTraffic", "roadworks", "obstruction"):
-                        out["incidents"].append(txt[:200])
-                    elif any(w in txt for w in WATCH_ROADS) and ln in ("comment", "description", "worksDescription"):
-                        out["planned_works"].append(txt[:200])
+                    elif name != "reistijden" and txt:
+                        if ln in ("situationRecord", "incident", "abnormalTraffic", "roadworks", "obstruction"):
+                            out["incidents"].append(txt[:200])
+                        elif any(w in txt for w in WATCH_ROADS) and ln in ("comment", "description", "worksDescription"):
+                            out["planned_works"].append(txt[:200])
+                    el.clear()
+            except Exception as e:
+                out["errors"].append(f"{name} parse: {e}")
+    out["segments"] = out["segments"][:200]
     out["incidents"] = sorted(set(out["incidents"]))[:40]
     out["planned_works"] = sorted(set(out["planned_works"]))[:40]
     return out
