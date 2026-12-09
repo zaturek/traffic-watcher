@@ -113,9 +113,7 @@ class TrafficWatchWorkflow:
 
 
 async def main():
-    client = workflows.WorkflowsClient()
-    await client.run_worker([TrafficWatchWorkflow])
-
+    await workflows.run_worker([TrafficWatchWorkflow])
 
 if __name__ == "__main__":
     asyncio.run(main())
