@@ -108,7 +108,9 @@ async def fetch_and_parse_ndw() -> dict:
                     info = site_map.get(ref, {})
                     road = info.get("road", "")
                     seg_id = info.get("segment", ref)
-                    if road == "A9" and "Re" in seg_id:
+                    if not seg_id.startswith("ABM"):
+                        pass  # skip point detectors; keep real traject sections (ABM01_...)
+                    elif road == "A9" and "Re" in seg_id:
                         pass  # other direction, not on the way home
                     elif road != "A22" and ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG) and any(t.lower() in seg_id.lower() for t in ROUTE_TOKENS):
                         out["segments"].append({"road": road, "segment": seg_id, "live_seconds": min(tt, 1200) if tt else tt})
