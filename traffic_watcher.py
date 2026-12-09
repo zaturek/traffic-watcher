@@ -1,10 +1,12 @@
 import asyncio, gzip, json, os
 import xml.etree.ElementTree as ET
 
-import httpx
 from pydantic import BaseModel
 import mistralai.workflows as workflows
-from mistralai.workflows.client import get_mistral_client
+
+with workflows.workflow.unsafe.imports_passed_through():
+    import httpx
+    from mistralai.workflows.client import get_mistral_client
 
 NDW_BASE = "https://opendata.ndw.nu"
 FEEDS = {
@@ -102,7 +104,6 @@ async def push_ntfy(message: str) -> str:
     return "pushed"
 
 
-@workflows.workflow.unsafe.imports_passed_through()
 @workflows.workflow.define(name="traffic-watch")
 class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
