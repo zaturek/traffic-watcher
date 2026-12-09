@@ -1,4 +1,4 @@
-import asyncio, gzip, io, json, os
+import asyncio, gzip, io, json, os, re
 import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel
@@ -11,10 +11,11 @@ with workflows.workflow.unsafe.imports_passed_through():
 NDW_BASE = "https://opendata.ndw.nu"
 FEEDS = {
     "actueel_beeld": f"{NDW_BASE}/actueel_beeld.xml.gz",
-    "reistijden": f"{NDW_BASE}/reistijden_meetgegevens_en_configuratie_meetlocaties.xml.gz",
+    "reistijden": f"{NDW_BASE}/traveltime.xml.gz",
     "werken": f"{NDW_BASE}/planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz",
 }
 WATCH_ROADS = ("A22", "A9", "N205", "N203")
+ROAD_RE = re.compile(r"^[AENM]\\d{1,3}$", re.IGNORECASE)
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 
@@ -50,21 +51,21 @@ async def fetch_and_parse_ndw() -> dict:
             try:
                 for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
                     ln = localname(el.tag)
-                    if name == "reistijden" and ln == "measurementsite":
+                    if name == "reistijden" and "measurementsite" in ln:
                         rec = {}
                         for ch in el.iter():
                             cl, ct = localname(ch.tag), (ch.text or "").strip()
                             if not ct:
                                 continue
-                            if cl in ("road", "roadname", "roadnumber"):
-                                rec.setdefault("road", ct)
-                            elif cl in ("location", "sitename", "description", "locationdescription"):
-                                rec.setdefault("segment", ct[:120])
+                            if ROAD_RE.match(ct):
+                                rec.setdefault("road", ct.upper())
                             elif cl in ("traveltime", "traveltimevalue"):
                                 try:
                                     rec["live_seconds"] = int(float(ct))
                                 except ValueError:
                                     pass
+                            elif cl in ("location", "sitename", "description", "roadname"):
+                                rec.setdefault("segment", ct[:120])
                         road = rec.get("road", "")
                         if any(road.startswith(w) for w in WATCH_ROADS):
                             rec.setdefault("segment", road)
