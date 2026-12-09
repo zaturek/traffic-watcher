@@ -11,7 +11,7 @@ with workflows.workflow.unsafe.imports_passed_through():
 NDW_BASE = "https://opendata.ndw.nu"
 FEEDS = {
     "actueel_beeld": f"{NDW_BASE}/actueel_beeld.xml.gz",
-    "reistijden": f"{NDW_BASE}/reistijden_meetgegevens.xml.gz",
+    "reistijden": f"{NDW_BASE}/reistijden_meetgegevens_en_configuratie_meetlocaties.xml.gz",
     "werken": f"{NDW_BASE}/planningsfeed_wegwerkzaamheden_en_evenementen.xml.gz",
 }
 WATCH_ROADS = ("A22", "A9", "N205", "N203")
@@ -22,6 +22,7 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary 
 - segments: live travel time per road segment on Istvan's commute (Hendrik Mandeweg, Beverwijk -> Schipholweg, Boesingheliede): road, segment, live_seconds, on A22/A9/N205 plus ring N203/A9 Haarlem/IJmuiden
 - incidents: current incidents/closures (incl. tunnels)
 - planned_works: roadworks/events planned in coming 7 days near these roads
+- errors: any feed errors
 - route: main route 17.5 km, free-flow ~17 min
 Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
 
@@ -37,7 +38,7 @@ class TrafficInput(BaseModel):
 @workflows.activity()
 async def fetch_and_parse_ndw() -> dict:
     out = {"segments": [], "incidents": [], "planned_works": [], "errors": []}
-    async with httpx.AsyncClient(timeout=120, follow_redirects=True) as http:
+    async with httpx.AsyncClient(timeout=180, follow_redirects=True) as http:
         for name, url in FEEDS.items():
             try:
                 r = await http.get(url)
@@ -49,18 +50,17 @@ async def fetch_and_parse_ndw() -> dict:
             try:
                 for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
                     ln = localname(el.tag)
-                    txt = (el.text or "").strip()
-                    if name == "reistijden" and ln in ("measurementSiteRecord", "elaboratedData"):
+                    if name == "reistijden" and ln == "measurementsite":
                         rec = {}
                         for ch in el.iter():
                             cl, ct = localname(ch.tag), (ch.text or "").strip()
                             if not ct:
                                 continue
-                            if cl in ("road", "roadName"):
-                                rec["road"] = ct
-                            elif cl in ("location", "siteName", "description"):
+                            if cl in ("road", "roadname", "roadnumber"):
+                                rec.setdefault("road", ct)
+                            elif cl in ("location", "sitename", "description", "locationdescription"):
                                 rec.setdefault("segment", ct[:120])
-                            elif cl in ("travelTime", "traveltime"):
+                            elif cl in ("traveltime", "traveltimevalue"):
                                 try:
                                     rec["live_seconds"] = int(float(ct))
                                 except ValueError:
@@ -69,10 +69,11 @@ async def fetch_and_parse_ndw() -> dict:
                         if any(road.startswith(w) for w in WATCH_ROADS):
                             rec.setdefault("segment", road)
                             out["segments"].append(rec)
-                    elif name != "reistijden" and txt:
-                        if ln in ("situationRecord", "incident", "abnormalTraffic", "roadworks", "obstruction"):
+                    elif name != "reistijden":
+                        txt = (el.text or "").strip()
+                        if txt and ln in ("situationrecord", "incident", "abnormaltraffic", "roadworks", "obstruction"):
                             out["incidents"].append(txt[:200])
-                        elif any(w in txt for w in WATCH_ROADS) and ln in ("comment", "description", "worksDescription"):
+                        elif txt and any(w in txt for w in WATCH_ROADS) and ln in ("comment", "description", "worksdescription"):
                             out["planned_works"].append(txt[:200])
                     el.clear()
             except Exception as e:
