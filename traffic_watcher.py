@@ -49,6 +49,7 @@ async def fetch_and_parse_ndw() -> dict:
     async with httpx.AsyncClient(timeout=180, follow_redirects=True) as http:
         # 1) config: measurementSite id -> road/segment
         site_map = {}
+        a22_texts = []
         try:
             data = await download(http, FEEDS["reistijden_config"])
             for _, el in ET.iterparse(io.BytesIO(data), events=("end",)):
@@ -66,6 +67,11 @@ async def fetch_and_parse_ndw() -> dict:
                             seg = ct[:120]
                     if sid:
                         site_map[sid] = {"road": road, "segment": seg or sid}
+                    if "A22" in (road + seg) or any("A22" in (ch.text or "") for ch in el.iter()) and len(a22_texts) < 40:
+                        for ch in el.iter():
+                            ct2 = (ch.text or "").strip()
+                            if "A22" in ct2 and len(a22_texts) < 40:
+                                a22_texts.append(localname(ch.tag) + "=" + ct2[:60])
                     el.clear()
         except Exception as e:
             out["errors"].append(f"config: {e}")
@@ -115,6 +121,9 @@ async def fetch_and_parse_ndw() -> dict:
     out["site_map_size"] = len(site_map)
     out["road_count"] = len(roads)
     out["road_samples"] = roads[:15]
+    ids = list(site_map.keys())
+    out["id_samples"] = ids[:20]
+    out["a22_texts"] = [t for t in a22_texts][:20]
     return out
 
 
