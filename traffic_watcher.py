@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary 
 - planned_works: roadworks/events planned in coming 7 days near these roads
 - errors: any feed errors
 - route: main route 17.5 km, free-flow ~17 min
-Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
+Tasks: 1) ETA = sum of live segment times vs free-flow. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. For A9, only count segments with "Li" in the id (southbound, your way home from Beverwijk); ignore "Re" segments. ETA = sum of live_seconds of counted segments (convert to minutes). Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
 
 
 def localname(tag):
@@ -39,10 +39,19 @@ class TrafficInput(BaseModel):
     run_label: str = "morning"
 
 
-async def download(http, url):
-    r = await http.get(url)
-    r.raise_for_status()
-    return gzip.decompress(r.content)
+async def download(http, url, tries=4):
+    for i in range(tries):
+        try:
+            r = await http.get(url)
+            if r.status_code == 429 and i < tries - 1:
+                await asyncio.sleep(5 * (i + 1))
+                continue
+            r.raise_for_status()
+            return gzip.decompress(r.content)
+        except Exception:
+            if i == tries - 1:
+                raise
+            await asyncio.sleep(5 * (i + 1))
 
 
 @workflows.activity()
@@ -99,6 +108,8 @@ async def fetch_and_parse_ndw() -> dict:
                     road = info.get("road", "")
                     seg_id = info.get("segment", ref)
                     if ref and any(road.startswith(w) for w in WATCH_ROADS) and not any(e.lower() in seg_id.lower() for e in EXCLUDE_SEG):
+                        if road == "A9" and "Re" in seg_id and not any("Li" in x["segment"] for x in out["segments"] if x["road"] == "A9" and x["segment"].replace("Re", "Li") == seg_id.replace("Li", "Re")):
+                            pass  # keep both; agent picks direction
                         out["segments"].append({"road": road, "segment": seg_id, "live_seconds": tt})
                     el.clear()
         except Exception as e:
