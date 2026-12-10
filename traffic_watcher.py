@@ -1,4 +1,4 @@
-import asyncio, gzip, io, json, os, re
+import asyncio, base64, gzip, io, json, os, re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
@@ -51,6 +51,10 @@ ROUTE_TOKENS = ("Velser", "Haarlem", "Zwanenburg", "Halfweg", "Badhoevedorp", "S
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 TOMTOM_KEY = os.environ.get("TOMTOM_API_KEY", "")
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GITHUB_REPO = "zaturek/traffic-watcher"
+LOG_PATH = "data/delays.csv"
+LOG_HEADER = "date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,last_weekday_of_month"
 HOME = "52.4851441,4.6627927"
 WORK = "52.3600188,4.7279516"
 BBOX = "4.58,52.30,4.82,52.53"
@@ -213,6 +217,92 @@ def build_report(summary: dict, now: datetime, cause: str) -> str:
     return "\n".join(lines)
 
 
+# ---------- delay log + stats (unit-testable) ----------
+
+def is_last_weekday_of_month(now: datetime) -> bool:
+    return (now + timedelta(days=7)).month != now.month
+
+
+def build_log_row(now: datetime, summary: dict, cause: str) -> str:
+    eta = compute_eta_min(summary)
+    normal = compute_normal_min(summary)
+    delay = eta - normal
+    direction = "morning" if now.hour < 12 else "evening"
+    rain = summary.get("rain_mm")
+    cause_clean = (cause or "").replace(",", ";").replace("\n", " ")[:60]
+    fields = [now.strftime("%Y-%m-%d"), DAYS[now.weekday()], str(now.weekday()), direction,
+              str(eta), str(normal), str(delay), cause_clean,
+              "" if rain is None else str(rain), "1" if is_last_weekday_of_month(now) else "0"]
+    return ",".join(fields)
+
+
+def parse_delays_csv(text: str) -> list:
+    rows = []
+    lines = [l for l in (text or "").strip().splitlines() if l.strip()]
+    if len(lines) < 2:
+        return rows
+    header = lines[0].split(",")
+    for l in lines[1:]:
+        rows.append(dict(zip(header, l.split(","))))
+    return rows
+
+
+def weekday_stats(rows: list) -> dict:
+    stats = {}
+    for r in rows:
+        try:
+            d = int(float(r.get("delay_min") or 0))
+        except ValueError:
+            d = 0
+        wd = r.get("weekday_name") or "?"
+        s = stats.setdefault(wd, {"n": 0, "delays": [], "causes": {}})
+        s["n"] += 1
+        s["delays"].append(d)
+        c = (r.get("cause") or "").strip()
+        if c:
+            s["causes"][c] = s["causes"].get(c, 0) + 1
+    for wd, s in stats.items():
+        ds = sorted(s["delays"])
+        s["avg_delay"] = round(sum(ds) / len(ds), 1) if ds else 0
+        s["median_delay"] = ds[len(ds) // 2] if ds else 0
+        s["max_delay"] = max(ds) if ds else 0
+        s["top_cause"] = max(s["causes"], key=s["causes"].get) if s["causes"] else ""
+    return stats
+
+
+def weekly_report_text(rows: list, now: datetime) -> str:
+    stats = weekday_stats(rows)
+    lines = [f"Weekrapport {now.strftime('%d-%m-%Y')}: {len(rows)} ritten gelogd"]
+    for wd in DAYS[:5]:
+        s = stats.get(wd)
+        if not s:
+            continue
+        lines.append(f"{wd}: {s['n']}x, gem vertraging +{s['avg_delay']} min (max +{s['max_delay']}), vaakst: {s['top_cause'] or '-'}")
+    if not any(stats.get(wd) for wd in DAYS[:5]):
+        lines.append("Nog geen data gelogd.")
+    return "\n".join(lines)
+
+
+def forecast_text(rows: list, target: datetime, rain_fc=None) -> str:
+    stats = weekday_stats(rows)
+    wd = DAYS[target.weekday()]
+    s = stats.get(wd)
+    if not s:
+        base, exp = "geen historie voor deze dag", 0
+    else:
+        base = f"{s['n']} ritten, mediaan +{s['median_delay']} min, max +{s['max_delay']}"
+        exp = s["median_delay"]
+    extra = []
+    if is_last_weekday_of_month(target):
+        extra.append(f"laatste {wd} van de maand")
+    if rain_fc is not None and rain_fc >= 5:
+        extra.append(f"regen verwacht ({rain_fc} mm)")
+    lines = [f"Voorspelling {wd} {target.strftime('%d-%m-%Y')}: 17 min normaal, verwacht ~{17 + exp} min ({base})"]
+    if extra:
+        lines.append("Let op: " + ", ".join(extra))
+    return "\n".join(lines)
+
+
 # ---------- IO wrappers (activities) ----------
 
 async def download(http, url, tries=2):
@@ -294,6 +384,66 @@ async def fetch_tomtom() -> dict:
 
 
 @workflows.activity()
+async def fetch_rain() -> dict:
+    """Open-Meteo (no key): precipitation today + tomorrow for home."""
+    try:
+        async with httpx.AsyncClient(timeout=30) as http:
+            r = await http.get("https://api.open-meteo.com/v1/forecast",
+                               params={"latitude": 52.4851, "longitude": 4.6628,
+                                       "daily": "precipitation_sum", "forecast_days": 2,
+                                       "timezone": "Europe/Amsterdam"})
+            r.raise_for_status()
+            j = r.json()
+            daily = j.get("daily", {})
+            today = datetime.now(timezone(timedelta(hours=1))).strftime("%Y-%m-%d")
+            rain_today = rain_tom = None
+            for d, v in zip(daily.get("time") or [], daily.get("precipitation_sum") or []):
+                if d == today:
+                    rain_today = v
+                elif rain_tom is None:
+                    rain_tom = v
+            return {"rain_today_mm": rain_today, "rain_tomorrow_mm": rain_tom}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@workflows.activity()
+async def read_delay_log() -> str:
+    if not GITHUB_TOKEN:
+        return LOG_HEADER + "\n"
+    async with httpx.AsyncClient(timeout=30) as http:
+        r = await http.get(f"https://api.github.com/repos/{GITHUB_REPO}/contents/{LOG_PATH}",
+                           headers={"Authorization": f"Bearer {GITHUB_TOKEN}",
+                                    "Accept": "application/vnd.github+json"})
+        if r.status_code == 404:
+            return LOG_HEADER + "\n"
+        r.raise_for_status()
+        return base64.b64decode(r.json()["content"]).decode()
+
+
+@workflows.activity()
+async def append_delay_log(row: str) -> str:
+    if not GITHUB_TOKEN:
+        return "GITHUB_TOKEN not set; not logged"
+    async with httpx.AsyncClient(timeout=30) as http:
+        h = {"Authorization": f"Bearer {GITHUB_TOKEN}", "Accept": "application/vnd.github+json"}
+        r = await http.get(f"https://api.github.com/repos/{GITHUB_REPO}/contents/{LOG_PATH}", headers=h)
+        if r.status_code == 404:
+            content, sha = LOG_HEADER + "\n", None
+        else:
+            r.raise_for_status()
+            j = r.json()
+            content, sha = base64.b64decode(j["content"]).decode(), j["sha"]
+        new_content = content.rstrip("\n") + "\n" + row + "\n"
+        payload = {"message": "log traffic run", "content": base64.b64encode(new_content.encode()).decode()}
+        if sha:
+            payload["sha"] = sha
+        r = await http.put(f"https://api.github.com/repos/{GITHUB_REPO}/contents/{LOG_PATH}", headers=h, json=payload)
+        r.raise_for_status()
+        return "logged"
+
+
+@workflows.activity()
 async def judge_traffic(summary: dict, run_label: str) -> str:
     client = get_mistral_client()
     payload = {"run": run_label, **summary}
@@ -321,9 +471,22 @@ async def push_ntfy(message: str) -> str:
 class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
+        now = datetime.now(timezone(timedelta(hours=1)))
         if input.run_label == "tomtom-debug":
             tt = await fetch_tomtom()
             return json.dumps(tt, ensure_ascii=False, default=str)[:2500]
+        if input.run_label == "weekly-report":
+            rows = parse_delays_csv(await read_delay_log())
+            report = weekly_report_text(rows, now)
+            res = await push_ntfy(report)
+            return f"{report}\n[{res}]"
+        if input.run_label == "forecast":
+            target = now + timedelta(days=1)
+            rain = await fetch_rain()
+            rows = parse_delays_csv(await read_delay_log())
+            report = forecast_text(rows, target, rain.get("rain_tomorrow_mm"))
+            res = await push_ntfy(report)
+            return f"{report}\n[{res}]"
         summary = await fetch_and_parse_ndw()
         tt = await fetch_tomtom()
         summary["tomtom_route_now"] = tt.get("route_now")
@@ -338,11 +501,14 @@ class TrafficWatchWorkflow:
         summary["computed_delay_min"] = round(total_s / 60) - 17
         if input.run_label == "debug":
             return json.dumps(summary, ensure_ascii=False, default=str)[:2500]
-        now = datetime.now(timezone(timedelta(hours=1)))
+        rain = await fetch_rain()
+        summary["rain_mm"] = rain.get("rain_today_mm")
         cause = await judge_traffic(summary, input.run_label)
         report = build_report(summary, now, cause)
         result = await push_ntfy(report)
-        return f"{report}\n[{result}]"
+        log_row = build_log_row(now, summary, cause)
+        log_res = await append_delay_log(log_row)
+        return f"{report}\n[{result}; {log_res}]"
 
 
 async def main():
