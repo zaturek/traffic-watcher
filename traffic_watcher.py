@@ -2,7 +2,13 @@ import asyncio, gzip, io, json, os, re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
-from pydantic import BaseModel
+try:
+    from pydantic import BaseModel
+except ImportError:  # plain-python test environments
+    class BaseModel:
+        def __init__(self, **kw):
+            for k, v in kw.items():
+                setattr(self, k, v)
 
 try:
     import mistralai.workflows as workflows
