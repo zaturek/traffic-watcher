@@ -234,22 +234,21 @@ async def download(http, url, tries=2):
 async def fetch_and_parse_ndw() -> dict:
     out = {"segments": [], "incidents": [], "planned_works": [], "errors": []}
     async with httpx.AsyncClient(timeout=45, follow_redirects=True) as http:
-        try:
-            site_map = parse_ndw_config(await download(http, FEEDS["reistijden_config"]))
-        except Exception as e:
-            site_map = {}
-            out["errors"].append(f"config: {e}")
-        try:
-            out["segments"] = parse_ndw_data(await download(http, FEEDS["reistijden_data"]), site_map)[:200]
-        except Exception as e:
-            out["errors"].append(f"reistijden: {e}")
-        for name in ("actueel_beeld", "werken"):
+        async def get(name):
             try:
-                inc, works = parse_ndw_text_feed(await download(http, FEEDS[name]))
-                out["incidents"] += inc
-                out["planned_works"] += works
+                return name, await download(http, FEEDS[name])
             except Exception as e:
                 out["errors"].append(f"{name}: {e}")
+                return name, None
+        results = dict(await asyncio.gather(*[get(n) for n in FEEDS]))
+        site_map = parse_ndw_config(results["reistijden_config"]) if results.get("reistijden_config") else {}
+        if results.get("reistijden_data"):
+            out["segments"] = parse_ndw_data(results["reistijden_data"], site_map)[:200]
+        for name in ("actueel_beeld", "werken"):
+            if results.get(name):
+                inc, works = parse_ndw_text_feed(results[name])
+                out["incidents"] += inc
+                out["planned_works"] += works
     return out
 
 
