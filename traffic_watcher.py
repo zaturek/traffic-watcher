@@ -29,6 +29,9 @@ BBOX = "4.58,52.30,4.82,52.53"  # corridor Beverwijk -> Schiphol area
 
 SYSTEM_PROMPT = """You are Istvan's traffic watcher. Input is a JSON summary of live Dutch road data for the commute Beverwijk -> Schipholweg (home 52.4851441,4.6627927, work 52.3600188,4.7279516):
 - tomtom_route_now: TomTom fastest route WITH live traffic (travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters). Current ETA source.
+- tomtom_route_noferry: fastest live route AVOIDING FERRIES (via Zaandam/Amsterdam detour).
+- tomtom_ferry: true if the recommended route uses a ferry (veerboot over het IJ).
+- tomtom_alternatives: TomTom alternative routes (up to 3) with summaries.
 - tomtom_route_normal: TomTom fastest route WITHOUT traffic (free-flow). Gives the normal travel time and the usual route length.
 - tomtom_incidents: TomTom Traffic API v5 incidents in the corridor (desc, roads, delay_s, magnitude, from).
 - segments: NDW live travel time per meetvak on the route (A22, A9 southbound, N205/N203).
@@ -45,7 +48,7 @@ Route: <"standaard" if |route_now.length - route_normal.length| < 2000 m else "T
 Delay: +<Y> min
 Cause of delay: <short Dutch cause or "geen vertraging">
 Confirmed: <NDW and/or TomTom, comma separated; NDW counts if computed_delay_min >= 5, TomTom if tomtom_route_now.trafficDelayInSeconds >= 300>
-Alternatief: <route alternative or "nvt">
+Alternatief: <if tomtom_ferry is true AND Delay >= +20: "VEERBOOT route ETA <route_now min> min vs ZAANDAM zonder veer ETA <route_noferry min> min, kies Zaandam" ; else route alternative or "nvt">
 Works: <roadworks on/near route today or "geen">
 
 Rules: use the tomtom_route_now / tomtom_route_normal numbers as described; Delay Y = Current ETA - Normal travel time (can be 0 or negative). Cause must come from confirmed incidents/segments only; mark "onzeker" if inferred. Keep each line short. No greetings, no extra lines."""
@@ -177,16 +180,21 @@ async def fetch_tomtom() -> dict:
         out["errors"].append("TOMTOM_API_KEY not set")
         return out
     async with httpx.AsyncClient(timeout=60) as http:
-        for tag, traffic, rtype in (("route_now", "true", "fastest"), ("route_normal", "false", "fastest"), ("route_shortest", "false", "shortest")):
+        for tag, traffic, rtype, extra in (("route_now", "true", "fastest", {"maxAlternatives": "3", "routeRepresentation": "turnByTurn"}),
+                                             ("route_normal", "false", "fastest", {}),
+                                             ("route_noferry", "true", "fastest", {"avoid": "ferries"})):
             try:
+                params = {"key": TOMTOM_KEY, "traffic": traffic, "travelMode": "car",
+                          "routeType": rtype, "sectionType": "traffic", "language": "nl-NL", **extra}
                 r = await http.get(
-                    f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json",
-                    params={"key": TOMTOM_KEY, "traffic": traffic, "travelMode": "car",
-                            "routeType": rtype, "sectionType": "traffic", "language": "nl-NL"})
+                    f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json", params=params)
                 r.raise_for_status()
                 j = r.json()
                 rt = (j.get("routes") or [{}])[0]
                 out[tag] = rt.get("summary")
+                if tag == "route_now":
+                    out["ferry_in_route"] = ("veerboot" in r.text.lower()) or ("ferry" in r.text.lower())
+                    out["alternatives"] = [a.get("summary") for a in j.get("routes", [])[1:4]]
             except Exception as e:
                 out["errors"].append(f"tomtom route {tag}: {e}")
         try:
@@ -258,6 +266,9 @@ class TrafficWatchWorkflow:
         tt = await fetch_tomtom()
         summary["tomtom_route_now"] = tt.get("route_now")
         summary["tomtom_route_normal"] = tt.get("route_normal")
+        summary["tomtom_route_noferry"] = tt.get("route_noferry")
+        summary["tomtom_ferry"] = tt.get("ferry_in_route", False)
+        summary["tomtom_alternatives"] = tt.get("alternatives", [])
         summary["tt_debug"] = tt
         summary["tomtom_incidents"] = tt.get("incidents")
         summary["errors"] = summary.get("errors", []) + tt.get("errors", [])
