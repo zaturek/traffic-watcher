@@ -22,14 +22,20 @@ ROUTE_TOKENS = ("Velsen", "Haarlem", "Zwanenburg", "Halfweg", "Badhoevedorp", "S
 ROAD_RE = re.compile(r"^[AENM]\s?\d{1,3}$", re.IGNORECASE)
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
+TOMTOM_KEY = os.environ.get("TOMTOM_API_KEY", "")
+HOME = "52.4851441,4.6627927"
+WORK = "52.3600188,4.7279516"
+BBOX = "4.58,52.30,4.82,52.53"  # corridor Beverwijk -> Schiphol area
 
 SYSTEM_PROMPT = """You are Istvan's traffic watcher. You receive a JSON summary of live Dutch road data:
 - segments: live travel time per road segment on Istvan's commute (Hendrik Mandeweg, Beverwijk -> Schipholweg, Boesingheliede): road, segment, live_seconds, on the route Beverwijk->Schiphol: A22, A9 southbound (Velsen/Haarlem), N205/N203; A9 Alkmaar is NOT on the route
 - incidents: current incidents/closures (incl. tunnels)
 - planned_works: roadworks/events planned in coming 7 days near these roads
+- tomtom_route: TomTom Routing API result for home->work with live traffic: travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters, departureTime; this is the authoritative ETA
+- tomtom_incidents: TomTom Traffic API v5 incidents in the route corridor (description, roadNumbers, delay, magnitudeOfDelay)
 - errors: any feed errors
 - route: main route 17.5 km, free-flow ~17 min
-computed_eta_min and computed_delay_min are precomputed: ETA in minutes and extra delay vs the normal 17 min. Do NOT recompute; use these numbers. Tasks: 1) Report ETA and delay. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. For A9, only count segments with "Li" in the id (southbound, your way home from Beverwijk); ignore "Re" segments. ETA = sum of live_seconds of counted segments (convert to minutes). Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
+computed_eta_min and computed_delay_min are precomputed: ETA in minutes and extra delay vs the normal 17 min. Do NOT recompute; use these numbers. Tasks: 0) Prefer tomtom_route travelTimeInSeconds/trafficDelayInSeconds for ETA and delay when present; fall back to computed_eta_min/computed_delay_min. 1) Report ETA and delay. 2) List confirmed causes (closures, incidents, jams, works, rain). 3) If no cause found but this weekday/time is historically bad, say so; never invent causes; mark CONFIRMED vs PATTERN. 4) The "now" field is the current local time (Europe/Amsterdam); use it for Vertrek, rounded to 5 minutes. For A9, only count segments with "Li" in the id (southbound, your way home from Beverwijk); ignore "Re" segments. ETA = sum of live_seconds of counted segments (convert to minutes). Output in Dutch, max 4 lines: "Vertrek: HH:MM | ETA: X min (normaal Y) | [oorzaak] | betrouwbaarheid: hoog/middel" plus one action line if needed (e.g. tunnel dicht -> alternative). Short, factual, no greetings."""
 
 
 def localname(tag):
@@ -152,6 +158,47 @@ async def fetch_and_parse_ndw() -> dict:
 
 
 @workflows.activity()
+async def fetch_tomtom() -> dict:
+    out = {"route": None, "incidents": [], "errors": []}
+    if not TOMTOM_KEY:
+        out["errors"].append("TOMTOM_API_KEY not set")
+        return out
+    async with httpx.AsyncClient(timeout=60) as http:
+        try:
+            r = await http.get(
+                f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json",
+                params={"key": TOMTOM_KEY, "traffic": "true", "travelMode": "car",
+                        "routeType": "fastest", "sectionType": "traffic", "language": "nl-NL"})
+            r.raise_for_status()
+            j = r.json()
+            rt = (j.get("routes") or [{}])[0]
+            out["route"] = rt.get("summary")
+        except Exception as e:
+            out["errors"].append(f"tomtom route: {e}")
+        try:
+            r = await http.get(
+                "https://api.tomtom.com/traffic/services/5/incidentDetails",
+                params={"key": TOMTOM_KEY, "bbox": BBOX, "language": "nl-NL",
+                        "fields": "{incidents{properties{iconCategory,magnitudeOfDelay,delay,roadNumbers,from,to,events{description,code}}}}"})
+            r.raise_for_status()
+            j = r.json()
+            for inc in j.get("incidents", []):
+                p = inc.get("properties", {})
+                desc = "; ".join(e.get("description", "") for e in p.get("events", []) if e.get("description"))
+                out["incidents"].append({
+                    "desc": desc[:200],
+                    "roads": p.get("roadNumbers", []),
+                    "delay_s": p.get("delay"),
+                    "magnitude": p.get("magnitudeOfDelay"),
+                    "from": (p.get("from") or "")[:80],
+                })
+        except Exception as e:
+            out["errors"].append(f"tomtom incidents: {e}")
+    out["incidents"] = out["incidents"][:30]
+    return out
+
+
+@workflows.activity()
 async def judge_traffic(summary: dict, run_label: str) -> str:
     client = get_mistral_client()
     now_local = datetime.now(timezone(timedelta(hours=1))).strftime("%Y-%m-%d %H:%M")
@@ -183,6 +230,12 @@ class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
         summary = await fetch_and_parse_ndw()
+        summary["tomtom_route"] = None
+        summary["tomtom_incidents"] = []
+        tt = await fetch_tomtom()
+        summary["tomtom_route"] = tt.get("route")
+        summary["tomtom_incidents"] = tt.get("incidents")
+        summary["errors"] = summary.get("errors", []) + tt.get("errors", [])
         total_s = sum(x.get("live_seconds") or 0 for x in summary.get("segments", []))
         summary["computed_eta_min"] = round(total_s / 60)
         summary["computed_delay_min"] = round(total_s / 60) - 17
