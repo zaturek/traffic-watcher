@@ -37,7 +37,7 @@ SYSTEM_PROMPT = f"""You are Istvan's traffic watcher. Input is a JSON summary of
 - errors: feed errors.
 
 Output EXACTLY this template, nothing else, in this order:
-Traffic update: DD-MM-'YY, <Weekday English>, HH:MM
+Traffic update: {now_date}, {now_weekday}, {now_time}  (use these fields verbatim for line 1)
 Normal travel time: 17 min
 Current ETA: <X> min
 Delay: +<Y> min
@@ -212,8 +212,13 @@ async def fetch_tomtom() -> dict:
 @workflows.activity()
 async def judge_traffic(summary: dict, run_label: str) -> str:
     client = get_mistral_client()
-    now_local = datetime.now(timezone(timedelta(hours=1))).strftime("%Y-%m-%d %H:%M")
-    payload = {"run": run_label, "now": now_local, **summary}
+    d = datetime.now(timezone(timedelta(hours=1)))
+    days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+    payload = {"run": run_label,
+               "now": d.strftime("%Y-%m-%d %H:%M"),
+               "now_date": d.strftime("%d-%m-'%y"),
+               "now_weekday": days[d.weekday()],
+               "now_time": d.strftime("%H:%M"), **summary}
     resp = client.chat.complete(
         model=MODEL,
         messages=[
