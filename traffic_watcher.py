@@ -88,7 +88,7 @@ def parse_ndw_config(data: bytes) -> dict:
                 if ct and localname(ch.tag) == "value" and road and road in ct and not seg:
                     seg = ct[:120]
             if sid:
-                site_map[sid] = {"road": road, "segment": seg or sid}
+                site_map[sid] = {"road": road, "segment": sid, "desc": seg}
             el.clear()
     return site_map
 
