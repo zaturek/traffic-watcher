@@ -106,3 +106,19 @@ def test_eta_fallback_without_tomtom():
     assert compute_normal_min(s) == 17
     rep = build_report(s, NOW, "file N205")
     assert "Current ETA: 25 min" in rep and "Confirmed: NDW" in rep
+
+
+if __name__ == "__main__":
+    import traceback
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in fns:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception:
+            failed += 1
+            print(f"FAIL {fn.__name__}")
+            traceback.print_exc()
+    print(f"{len(fns) - failed}/{len(fns)} passed")
+    raise SystemExit(1 if failed else 0)
