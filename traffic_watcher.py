@@ -177,12 +177,12 @@ async def fetch_tomtom() -> dict:
         out["errors"].append("TOMTOM_API_KEY not set")
         return out
     async with httpx.AsyncClient(timeout=60) as http:
-        for tag, traffic in (("route_now", "true"), ("route_normal", "false")):
+        for tag, traffic, rtype in (("route_now", "true", "fastest"), ("route_normal", "false", "fastest"), ("route_shortest", "false", "shortest")):
             try:
                 r = await http.get(
                     f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json",
                     params={"key": TOMTOM_KEY, "traffic": traffic, "travelMode": "car",
-                            "routeType": "fastest", "sectionType": "traffic", "language": "nl-NL"})
+                            "routeType": rtype, "sectionType": "traffic", "language": "nl-NL"})
                 r.raise_for_status()
                 j = r.json()
                 rt = (j.get("routes") or [{}])[0]
@@ -255,6 +255,7 @@ class TrafficWatchWorkflow:
         tt = await fetch_tomtom()
         summary["tomtom_route_now"] = tt.get("route_now")
         summary["tomtom_route_normal"] = tt.get("route_normal")
+        summary["tt_debug"] = tt
         summary["tomtom_incidents"] = tt.get("incidents")
         summary["errors"] = summary.get("errors", []) + tt.get("errors", [])
         total_s = sum(x.get("live_seconds") or 0 for x in summary.get("segments", []))
@@ -266,6 +267,7 @@ class TrafficWatchWorkflow:
             for x in segs:
                 r = x["road"]; by.setdefault(r, [0, 0]); by[r][0] += 1; by[r][1] += x.get("live_seconds") or 0
             return json.dumps({
+                "tomtom_now": summary.get("tomtom_route_now"), "tomtom_normal": summary.get("tomtom_route_normal"), "tomtom_shortest": tt_debug.get("route_shortest"),
                 "by_road": by, "eta_min": summary.get("computed_eta_min"),
                 "delay_min": summary.get("computed_delay_min"), "n": len(segs),
                 "big": [f"{x['road']}:{x['segment']}={x.get('live_seconds')}" for x in segs if (x.get("live_seconds") or 0) > 300],
