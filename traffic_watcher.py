@@ -82,7 +82,7 @@ CAUSE_PROMPT = """Given this JSON summary of live Dutch road data for the commut
 - tomtom_incidents, tomtom_ferry, tomtom_alternatives
 - segments, computed_eta_min, computed_delay_min (NDW)
 - incidents, planned_works (NDW)
-Return ONLY the cause of the delay as one short Dutch phrase, e.g. "file A9 Velsen", "tunnel Wijkertunnel dicht", "geen vertraging". Use confirmed incidents/segments only; append " (onzeker)" if inferred. No other text."""
+Return ONLY the cause of the delay as one short English phrase, e.g. "congestion A9 Velsen", "Wijkertunnel tunnel closed", "no delay". Use confirmed incidents/segments only; append " (uncertain)" if inferred. No other text."""
 
 
 def localname(tag):
@@ -166,7 +166,7 @@ def parse_tomtom_route(j: dict, idx: int = 0):
 
 
 def detect_ferry(route_now: dict, route_noferry: dict) -> bool:
-    """Ferry route over het IJ is much shorter than the Zaandam detour."""
+    """Ferry route over the IJ is much shorter than the Zaandam detour."""
     if not route_now or not route_noferry:
         return False
     return route_now.get("lengthInMeters", 0) < route_noferry.get("lengthInMeters", 0) - 1500
@@ -202,17 +202,17 @@ def route_label(summary: dict) -> str:
     rn = summary.get("tomtom_route_now") or {}
     rnorm = summary.get("tomtom_route_normal") or {}
     if rn.get("lengthInMeters") and rnorm.get("lengthInMeters") and abs(rn["lengthInMeters"] - rnorm["lengthInMeters"]) >= 2000:
-        return "TomTom raadt ALTERNATIEF aan (langere route om file te vermijden)"
-    return "standaard"
+        return "TomTom suggests an ALTERNATIVE (longer route to avoid congestion)"
+    return "standard"
 
 
 def alternative_line(summary: dict, delay_min: int) -> str:
     rn = summary.get("tomtom_route_now") or {}
     rf = summary.get("tomtom_route_noferry") or {}
     if summary.get("tomtom_ferry") and delay_min >= 20 and rn.get("travelTimeInSeconds") and rf.get("travelTimeInSeconds"):
-        return (f"VEERBOOT route ETA {round(rn['travelTimeInSeconds']/60)} min vs "
-                f"ZAANDAM zonder veer ETA {round(rf['travelTimeInSeconds']/60)} min, kies Zaandam")
-    return "nvt"
+        return (f"FERRY route ETA {round(rn['travelTimeInSeconds']/60)} min vs "
+                f"ZAANDAM without ferry ETA {round(rf['travelTimeInSeconds']/60)} min, take Zaandam")
+    return "none"
 
 
 def build_report(summary: dict, now: datetime, cause: str) -> str:
@@ -227,9 +227,9 @@ def build_report(summary: dict, now: datetime, cause: str) -> str:
         f"Route: {route_label(summary)}",
         f"Delay: {delay:+d} min",
         f"Cause of delay: {cause}",
-        f"Confirmed: {', '.join(confirmed_sources(summary)) or 'geen'}",
-        f"Alternatief: {alternative_line(summary, delay)}",
-        f"Works: {works[0][:60] if works else 'geen'}",
+        f"Confirmed: {', '.join(confirmed_sources(summary)) or 'none'}",
+        f"Alternative: {alternative_line(summary, delay)}",
+        f"Works: {works[0][:60] if works else 'none'}",
     ]
     return "\n".join(lines)
 
@@ -289,14 +289,14 @@ def weekday_stats(rows: list) -> dict:
 
 def weekly_report_text(rows: list, now: datetime) -> str:
     stats = weekday_stats(rows)
-    lines = [f"Weekrapport {now.strftime('%d-%m-%Y')}: {len(rows)} ritten gelogd"]
+    lines = [f"Weekly report {now.strftime('%d-%m-%Y')}: {len(rows)} rides logged"]
     for wd in DAYS[:5]:
         s = stats.get(wd)
         if not s:
             continue
-        lines.append(f"{wd}: {s['n']}x, gem vertraging +{s['avg_delay']} min (max +{s['max_delay']}), vaakst: {s['top_cause'] or '-'}")
+        lines.append(f"{wd}: {s['n']}x, avg delay +{s['avg_delay']} min (max +{s['max_delay']}), most common: {s['top_cause'] or '-'}")
     if not any(stats.get(wd) for wd in DAYS[:5]):
-        lines.append("Nog geen data gelogd.")
+        lines.append("No data logged yet.")
     return "\n".join(lines)
 
 
@@ -305,18 +305,18 @@ def forecast_text(rows: list, target: datetime, rain_fc=None) -> str:
     wd = DAYS[target.weekday()]
     s = stats.get(wd)
     if not s:
-        base, exp = "geen historie voor deze dag", 0
+        base, exp = "no history for this day", 0
     else:
-        base = f"{s['n']} ritten, mediaan +{s['median_delay']} min, max +{s['max_delay']}"
+        base = f"{s['n']} rides, median +{s['median_delay']} min, max +{s['max_delay']}"
         exp = s["median_delay"]
     extra = []
     if is_last_weekday_of_month(target):
-        extra.append(f"laatste {wd} van de maand")
+        extra.append(f"last {wd} of the month")
     if rain_fc is not None and rain_fc >= 5:
-        extra.append(f"regen verwacht ({rain_fc} mm)")
-    lines = [f"Voorspelling {wd} {target.strftime('%d-%m-%Y')}: 17 min normaal, verwacht ~{17 + exp} min ({base})"]
+        extra.append(f"rain expected ({rain_fc} mm)")
+    lines = [f"Forecast {wd} {target.strftime('%d-%m-%Y')}: 17 min normal, expected ~{17 + exp} min ({base})"]
     if extra:
-        lines.append("Let op: " + ", ".join(extra))
+        lines.append("Note: " + ", ".join(extra))
     return "\n".join(lines)
 
 
@@ -479,7 +479,7 @@ async def push_ntfy(message: str) -> str:
         return "NTFY_TOPIC not set; logged only"
     async with httpx.AsyncClient(timeout=30) as http:
         r = await http.post(f"https://ntfy.sh/{NTFY_TOPIC}", content=message.encode(),
-                            headers={"Title": "Verkeer watcher", "Priority": "4"})
+                            headers={"Title": "Traffic watcher", "Priority": "4"})
         r.raise_for_status()
     return "pushed"
 
