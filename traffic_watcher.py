@@ -258,7 +258,7 @@ class TrafficWatchWorkflow:
     async def run(self, input: TrafficInput) -> str:
         if input.run_label == "tomtom-debug":
             tt = await fetch_tomtom()
-            return json.dumps({"route_now": tt.get("route_now"), "route_normal": tt.get("route_normal"), "route_shortest": tt.get("route_shortest"), "incidents_n": len(tt.get("incidents", [])), "errors": tt.get("errors")}, ensure_ascii=False)[:2500]
+            return json.dumps({"route_now": tt.get("route_now"), "route_normal": tt.get("route_normal"), "route_noferry": tt.get("route_noferry"), "ferry": tt.get("ferry_in_route"), "alternatives": tt.get("alternatives"), "incidents_n": len(tt.get("incidents", [])), "errors": tt.get("errors")}, ensure_ascii=False)[:2500]
         summary = await fetch_and_parse_ndw()
         summary["tomtom_route_now"] = None
         summary["tomtom_route_normal"] = None
