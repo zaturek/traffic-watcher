@@ -57,12 +57,12 @@ class TrafficInput(BaseModel):
     run_label: str = "morning"
 
 
-async def download(http, url, tries=4):
+async def download(http, url, tries=2):
     for i in range(tries):
         try:
             r = await http.get(url)
             if r.status_code == 429 and i < tries - 1:
-                await asyncio.sleep(5 * (i + 1))
+                await asyncio.sleep(3 * (i + 1))
                 continue
             r.raise_for_status()
             return gzip.decompress(r.content)
@@ -75,7 +75,7 @@ async def download(http, url, tries=4):
 @workflows.activity()
 async def fetch_and_parse_ndw() -> dict:
     out = {"segments": [], "incidents": [], "planned_works": [], "errors": []}
-    async with httpx.AsyncClient(timeout=180, follow_redirects=True) as http:
+    async with httpx.AsyncClient(timeout=45, follow_redirects=True) as http:
         # 1) config: measurementSite id -> road/segment
         site_map = {}
         a22_texts = []
