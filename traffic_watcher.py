@@ -30,6 +30,9 @@ except ImportError:  # allow plain-python import for unit tests
         @staticmethod
         def entrypoint(fn):
             return fn
+        @staticmethod
+        def now():
+            return datetime.now(timezone.utc)
     class _Workflows:
         workflow = _WorkflowNS()
         @staticmethod
@@ -59,6 +62,20 @@ HOME = "52.4851441,4.6627927"
 WORK = "52.3600188,4.7279516"
 BBOX = "4.58,52.30,4.82,52.53"
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _last_sunday(year: int, month: int) -> int:
+    d = datetime(year, 12, 31) if month == 12 else datetime(year, month + 1, 1) - timedelta(days=1)
+    return d.day - (d.weekday() + 1) % 7
+
+
+def amsterdam_offset_hours(at_utc: datetime) -> int:
+    """EU DST rule: UTC+2 from last Sunday of March 01:00 UTC until last Sunday of October 01:00 UTC, else UTC+1."""
+    y = at_utc.year
+    start = datetime(y, 3, _last_sunday(y, 3), 1, tzinfo=timezone.utc)
+    end = datetime(y, 10, _last_sunday(y, 10), 1, tzinfo=timezone.utc)
+    return 2 if start <= at_utc < end else 1
+
 
 CAUSE_PROMPT = """Given this JSON summary of live Dutch road data for the commute Beverwijk -> Schiphol (home 52.4851441,4.6627927, work 52.3600188,4.7279516):
 - tomtom_route_now / tomtom_route_normal / tomtom_route_noferry: TomTom route summaries (travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters)
@@ -471,7 +488,9 @@ async def push_ntfy(message: str) -> str:
 class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
-        now = datetime.now(timezone(timedelta(hours=1)))
+        # workflow code must be deterministic: use workflow.now(), never datetime.now()
+        now_utc = workflows.workflow.now()
+        now = now_utc.astimezone(timezone(timedelta(hours=amsterdam_offset_hours(now_utc))))
         if input.run_label == "tomtom-debug":
             tt = await fetch_tomtom()
             return json.dumps(tt, ensure_ascii=False, default=str)[:2500]
