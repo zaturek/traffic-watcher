@@ -39,7 +39,7 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. Input is a JSON summary of 
 
 Output EXACTLY this template, nothing else, in this order:
 Traffic update: {now_date}, {now_weekday}, {now_time}  (use these fields verbatim for line 1)
-Normal travel time: <X> min   (tomtom_route_normal.travelTimeInSeconds/60 rounded, fallback 17)
+Normal travel time: <X> min   (free-flow = round((tomtom_route_normal.travelTimeInSeconds - tomtom_route_normal.trafficDelayInSeconds)/60), fallback 17; traffic=false still includes HISTORICAL traffic, so subtract the delay)
 Current ETA: <X> min   (tomtom_route_now.travelTimeInSeconds/60 rounded, fallback computed_eta_min)
 Route: <"standaard" if |route_now.length - route_normal.length| < 2000 m else "TomTom raadt ALTERNATIEF aan (langere route om file te vermijden)">
 Delay: +<Y> min
