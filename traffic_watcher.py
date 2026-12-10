@@ -27,7 +27,7 @@ HOME = "52.4851441,4.6627927"
 WORK = "52.3600188,4.7279516"
 BBOX = "4.58,52.30,4.82,52.53"  # corridor Beverwijk -> Schiphol area
 
-SYSTEM_PROMPT = f"""You are Istvan's traffic watcher. Input is a JSON summary of live Dutch road data for the commute Beverwijk -> Schipholweg (home {HOME}, work {WORK}):
+SYSTEM_PROMPT = """You are Istvan's traffic watcher. Input is a JSON summary of live Dutch road data for the commute Beverwijk -> Schipholweg (home 52.4851441,4.6627927, work 52.3600188,4.7279516):
 - tomtom_route: TomTom Routing API summary with live traffic (travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters). Authoritative ETA when present.
 - tomtom_incidents: TomTom Traffic API v5 incidents in the corridor (desc, roads, delay_s, magnitude, from).
 - segments: NDW live travel time per meetvak on the route (A22, A9 southbound, N205/N203).
