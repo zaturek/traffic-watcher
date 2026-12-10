@@ -180,7 +180,7 @@ async def fetch_tomtom() -> dict:
         out["errors"].append("TOMTOM_API_KEY not set")
         return out
     async with httpx.AsyncClient(timeout=60) as http:
-        for tag, traffic, rtype, extra in (("route_now", "true", "fastest", {"maxAlternatives": "3", "routeRepresentation": "turnByTurn"}),
+        for tag, traffic, rtype, extra in (("route_now", "true", "fastest", {"maxAlternatives": "3"}),
                                              ("route_normal", "false", "fastest", {}),
                                              ("route_noferry", "true", "fastest", {"avoid": "ferries"})):
             try:
@@ -193,7 +193,6 @@ async def fetch_tomtom() -> dict:
                 rt = (j.get("routes") or [{}])[0]
                 out[tag] = rt.get("summary")
                 if tag == "route_now":
-                    out["ferry_in_route"] = ("veerboot" in r.text.lower()) or ("ferry" in r.text.lower())
                     out["alternatives"] = [a.get("summary") for a in j.get("routes", [])[1:4]]
             except Exception as e:
                 out["errors"].append(f"tomtom route {tag}: {e}")
@@ -217,6 +216,10 @@ async def fetch_tomtom() -> dict:
         except Exception as e:
             out["errors"].append(f"tomtom incidents: {e}")
     out["incidents"] = out["incidents"][:30]
+    rn, rf = out.get("route_now") or {}, out.get("route_noferry") or {}
+    if rn and rf:
+        # ferry route over het IJ is much shorter than the Zaandam detour
+        out["ferry_in_route"] = rn.get("lengthInMeters", 0) < rf.get("lengthInMeters", 0) - 1500
     return out
 
 
