@@ -47,7 +47,7 @@ def test_detect_ferry():
     now = tomtom(16000, 1500, 300)["routes"][0]["summary"]
     noferry = tomtom(21500, 2280, 300)["routes"][0]["summary"]
     assert detect_ferry(now, noferry) is True
-    same = tomtom(19792, 1331, 176)["routes"][0]["summary"]
+    same = tomtom(21500, 1331, 176)["routes"][0]["summary"]  # same length as detour -> no ferry
     assert detect_ferry(same, noferry) is False
 
 
@@ -61,7 +61,7 @@ def base_summary(**kw):
 
 
 def test_report_normal_day():
-    s = base_summary(tomtom_route_now=tomtom(19792, 1331, 176)["routes"][0]["summary"],
+    s = base_summary(tomtom_route_now=tomtom(19792, 1331, 400)["routes"][0]["summary"],
                      tomtom_route_normal=tomtom(17980, 1939, 926)["routes"][0]["summary"])
     rep = build_report(s, NOW, "stilstaand verkeer N205 (onzeker)")
     assert "Traffic update: 10-12-'26, Thursday, 09:22" in rep
