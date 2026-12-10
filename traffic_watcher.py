@@ -47,7 +47,7 @@ FEEDS = {
 }
 WATCH_ROADS = ("A22", "A9", "N205", "N203")
 EXCLUDE_SEG = ("Alkmaar", "Diemen", "Amstel", "Weesp", "Muiden", "afrit", "oprit", "toerit")
-ROUTE_TOKENS = ("Velsen", "Haarlem", "Zwanenburg", "Halfweg", "Badhoevedorp", "Schiphol", "N205", "N203", "N200", "Amstelveen", "Ouderkerk", "Zaandam", "N512", "AB4", "BHD", "HRL", "HRR")
+ROUTE_TOKENS = ("Velser", "Haarlem", "Zwanenburg", "Halfweg", "Badhoevedorp", "Schiphol", "N205", "N203", "N200", "Amstelveen", "Ouderkerk", "Zaandam", "N512", "AB4", "BHD", "HRL", "HRR")
 MODEL = os.environ.get("TRAFFIC_MODEL", "mistral-small-latest")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 TOMTOM_KEY = os.environ.get("TOMTOM_API_KEY", "")
