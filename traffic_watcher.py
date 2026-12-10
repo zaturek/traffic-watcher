@@ -200,7 +200,7 @@ def build_report(summary: dict, now: datetime, cause: str) -> str:
     delay = eta - normal
     works = summary.get("planned_works") or []
     lines = [
-        f"Traffic update: {now.strftime("%d-%m-'%y")}, {DAYS[now.weekday()]}, {now.strftime('%H:%M')}",
+        "Traffic update: " + now.strftime("%d-%m-") + "'" + now.strftime("%y") + f", {DAYS[now.weekday()]}, {now.strftime('%H:%M')}",
         f"Normal travel time: {normal} min",
         f"Current ETA: {eta} min",
         f"Route: {route_label(summary)}",
