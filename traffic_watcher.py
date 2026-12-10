@@ -28,7 +28,8 @@ WORK = "52.3600188,4.7279516"
 BBOX = "4.58,52.30,4.82,52.53"  # corridor Beverwijk -> Schiphol area
 
 SYSTEM_PROMPT = """You are Istvan's traffic watcher. Input is a JSON summary of live Dutch road data for the commute Beverwijk -> Schipholweg (home 52.4851441,4.6627927, work 52.3600188,4.7279516):
-- tomtom_route: TomTom Routing API summary with live traffic (travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters). Authoritative ETA when present.
+- tomtom_route_now: TomTom fastest route WITH live traffic (travelTimeInSeconds, trafficDelayInSeconds, lengthInMeters). Current ETA source.
+- tomtom_route_normal: TomTom fastest route WITHOUT traffic (free-flow). Gives the normal travel time and the usual route length.
 - tomtom_incidents: TomTom Traffic API v5 incidents in the corridor (desc, roads, delay_s, magnitude, from).
 - segments: NDW live travel time per meetvak on the route (A22, A9 southbound, N205/N203).
 - computed_eta_min / computed_delay_min: precomputed from NDW segments (normal = 17 min).
@@ -38,15 +39,16 @@ SYSTEM_PROMPT = """You are Istvan's traffic watcher. Input is a JSON summary of 
 
 Output EXACTLY this template, nothing else, in this order:
 Traffic update: {now_date}, {now_weekday}, {now_time}  (use these fields verbatim for line 1)
-Normal travel time: 17 min
-Current ETA: <X> min
+Normal travel time: <X> min   (tomtom_route_normal.travelTimeInSeconds/60 rounded, fallback 17)
+Current ETA: <X> min   (tomtom_route_now.travelTimeInSeconds/60 rounded, fallback computed_eta_min)
+Route: <"standaard" if |route_now.length - route_normal.length| < 2000 m else "TomTom raadt ALTERNATIEF aan (langere route om file te vermijden)">
 Delay: +<Y> min
 Cause of delay: <short Dutch cause or "geen vertraging">
-Confirmed: <NDW and/or TomTom, comma separated; NDW counts if computed_delay_min >= 5, TomTom if tomtom_route.trafficDelayInSeconds >= 300>
+Confirmed: <NDW and/or TomTom, comma separated; NDW counts if computed_delay_min >= 5, TomTom if tomtom_route_now.trafficDelayInSeconds >= 300>
 Alternatief: <route alternative or "nvt">
 Works: <roadworks on/near route today or "geen">
 
-Rules: ETA from tomtom_route.travelTimeInSeconds/60 rounded, else computed_eta_min. Y = ETA - 17 (can be 0). Cause must come from confirmed incidents/segments only; mark "onzeker" if inferred. Keep each line short. No greetings, no extra lines."""
+Rules: use the tomtom_route_now / tomtom_route_normal numbers as described; Delay Y = Current ETA - Normal travel time (can be 0 or negative). Cause must come from confirmed incidents/segments only; mark "onzeker" if inferred. Keep each line short. No greetings, no extra lines."""
 
 
 def localname(tag):
@@ -170,22 +172,23 @@ async def fetch_and_parse_ndw() -> dict:
 
 @workflows.activity()
 async def fetch_tomtom() -> dict:
-    out = {"route": None, "incidents": [], "errors": []}
+    out = {"route_now": None, "route_normal": None, "incidents": [], "errors": []}
     if not TOMTOM_KEY:
         out["errors"].append("TOMTOM_API_KEY not set")
         return out
     async with httpx.AsyncClient(timeout=60) as http:
-        try:
-            r = await http.get(
-                f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json",
-                params={"key": TOMTOM_KEY, "traffic": "true", "travelMode": "car",
-                        "routeType": "fastest", "sectionType": "traffic", "language": "nl-NL"})
-            r.raise_for_status()
-            j = r.json()
-            rt = (j.get("routes") or [{}])[0]
-            out["route"] = rt.get("summary")
-        except Exception as e:
-            out["errors"].append(f"tomtom route: {e}")
+        for tag, traffic in (("route_now", "true"), ("route_normal", "false")):
+            try:
+                r = await http.get(
+                    f"https://api.tomtom.com/routing/1/calculateRoute/{HOME}:{WORK}/json",
+                    params={"key": TOMTOM_KEY, "traffic": traffic, "travelMode": "car",
+                            "routeType": "fastest", "sectionType": "traffic", "language": "nl-NL"})
+                r.raise_for_status()
+                j = r.json()
+                rt = (j.get("routes") or [{}])[0]
+                out[tag] = rt.get("summary")
+            except Exception as e:
+                out["errors"].append(f"tomtom route {tag}: {e}")
         try:
             r = await http.get(
                 "https://api.tomtom.com/traffic/services/5/incidentDetails",
@@ -246,10 +249,12 @@ class TrafficWatchWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, input: TrafficInput) -> str:
         summary = await fetch_and_parse_ndw()
-        summary["tomtom_route"] = None
+        summary["tomtom_route_now"] = None
+        summary["tomtom_route_normal"] = None
         summary["tomtom_incidents"] = []
         tt = await fetch_tomtom()
-        summary["tomtom_route"] = tt.get("route")
+        summary["tomtom_route_now"] = tt.get("route_now")
+        summary["tomtom_route_normal"] = tt.get("route_normal")
         summary["tomtom_incidents"] = tt.get("incidents")
         summary["errors"] = summary.get("errors", []) + tt.get("errors", [])
         total_s = sum(x.get("live_seconds") or 0 for x in summary.get("segments", []))
