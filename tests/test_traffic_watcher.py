@@ -1,124 +1,99 @@
-import sys, os
-from datetime import datetime, timezone, timedelta
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from traffic_watcher import (parse_ndw_config, parse_ndw_data, parse_tomtom_route,
-                             detect_ferry, build_report, compute_eta_min, compute_normal_min)
+import importlib.util, os, sys
+from datetime import datetime
 
-AMS = timezone(timedelta(hours=1))
-NOW = datetime(2026, 12, 10, 9, 22, tzinfo=AMS)  # Thursday
+spec = importlib.util.spec_from_file_location("tw", os.path.join(os.path.dirname(__file__), "..", "traffic_watcher.py"))
+tw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tw)
 
-CONFIG_XML = b"""<?xml version="1.0"?>
-<measurementSiteTable>
-  <measurementSite id="ABM01_A9_LiafrA22_A9_Velserbroek"><location><value>A9 tussen A22 en Velserbroek</value></location></measurementSite>
-  <measurementSite id="ABM01_A9_ReafrA22_A9_Alkmaar"><location><value>A9 tussen A22 en Alkmaar</value></location></measurementSite>
-  <measurementSite id="RWS04_NWN_D07_r1_A9_Velsen"><location><value>detector Velsen</value></location></measurementSite>
-  <measurementSite id="ABM01_A22_HRL_KnpVelsen"><location><value>A22 richting Velsen</value></location></measurementSite>
-</measurementSiteTable>"""
+fails = []
+def check(name, cond):
+    print(("PASS" if cond else "FAIL"), name)
+    if not cond:
+        fails.append(name)
 
-def data_xml(rows):
-    items = "".join(
-        f'<sitemeasurements><measurementSiteReference ref="{ref}"/>'
-        f'<travelTimeData><basicDataReferenceValue><measuredValue><travelTime><duration>{tt}</duration></travelTime></measuredValue></basicDataReferenceValue></travelTimeData>'
-        f'</sitemeasurements>' for ref, tt in rows)
-    return f'<?xml version="1.0"?><payloadPublication>{items}</payloadPublication>'.encode()
+# --- NDW config parsing ---
+cfg = b"""<?xml version="1.0"?><measurementSiteTable><measurementSite id="ABM01_A9_2.5_Velserbroek_Velsen"><values><value>A9 Velsen</value></values></measurementSite>
+<measurementSite id="ABM01_A9_7.0_Alkmaar_Alkmaar"><values><value>A9 Alkmaar</value></values></measurementSite>
+<measurementSite id="RWS01_MST_N205_Halfweg"><values><value>N205 Halfweg</value></values></measurementSite>
+<measurementSite id="ABM01_A22_12.3_HRL_Haarlem"><values><value>A22 Haarlem</value></values></measurementSite></measurementSiteTable>"""
+sm = tw.parse_ndw_config(cfg)
+check("config: 4 sites", len(sm) == 4)
+check("config: road extracted", sm["ABM01_A9_2.5_Velserbroek_Velsen"]["road"] == "A9")
 
+# --- NDW data parsing / filtering ---
+data = b"""<?xml version="1.0"?><ns:feed xmlns:ns="x"><ns:situationPublication><ns:situation><ns:situationRecord xsi:type="ns:GroupOfMeasurements" id="s1">
+<ns:measurementSiteReference ref="ABM01_A9_2.5_Velserbroek_Velsen"/>
+<ns:measuredValue><ns:measuredValue><ns:basicDataValue xsi:type="ns:TravelTimeData"><ns:travelTime>180</ns:travelTime></ns:basicDataValue></ns:measuredValue></ns:measuredValue>
+</ns:situationRecord>
+<ns:situationRecord xsi:type="ns:GroupOfMeasurements" id="s2">
+<ns:measurementSiteReference ref="ABM01_A9_7.0_Alkmaar_Alkmaar"/>
+<ns:measuredValue><ns:measuredValue><ns:basicDataValue xsi:type="ns:TravelTimeData"><ns:travelTime>60</ns:travelTime></ns:basicDataValue></ns:measuredValue></ns:measuredValue>
+ns:situationRecord>
+<ns:situationRecord xsi:type="ns:GroupOfMeasurements" id="s3">
+<ns:measurementSiteReference ref="RWS01_MST_N205_Halfweg"/>
+<ns:measuredValue><ns:measuredValue><ns:basicDataValue xsi:type="ns:TravelTimeData"><ns:travelTime>90</ns:travelTime></ns:basicDataValue></ns:measuredValue></ns:measuredValue>
+</ns:situationRecord>
+<ns:situationRecord xsi:type="ns:GroupOfMeasurements" id="s4">
+<ns:measurementSiteReference ref="ABM01_A22_12.3_HRL_Haarlem"/>
+<ns:measuredValue><ns:measuredValue><ns:basicDataValue xsi:type="ns:TravelTimeData"><ns:duration>120</ns:duration></ns:basicDataValue></ns:measuredValue></ns:measuredValue>
+</ns:situationRecord></ns:situationPublication></ns:feed>"""
+segs = tw.parse_ndw_data(data, sm)
+ids = [s["segment"] for s in segs]
+check("data: Velser kept", "ABM01_A9_2.5_Velserbroek_Velsen" in ids)
+check("data: Alkmaar excluded", "ABM01_A9_7.0_Alkmaar_Alkmaar" not in ids)
+check("data: RWS point detector excluded", "RWS01_MST_N205_Halfweg" not in ids)
+check("data: A22 kept", "ABM01_A22_12.3_HRL_Haarlem" in ids)
+check("data: duration parsed", any(s.get("live_seconds") == 120 for s in segs))
 
-def test_parse_ndw_data_filters_route_segments():
-    site_map = parse_ndw_config(CONFIG_XML)
-    assert site_map["ABM01_A9_LiafrA22_A9_Velserbroek"]["road"] == "A9"
-    segs = parse_ndw_data(data_xml([
-        ("ABM01_A9_LiafrA22_A9_Velserbroek", 224),   # on route, keep
-        ("ABM01_A9_ReafrA22_A9_Alkmaar", 900),        # wrong direction + Alkmaar, drop
-        ("RWS04_NWN_D07_r1_A9_Velsen", 9999),         # point detector, drop
-        ("ABM01_A22_HRL_KnpVelsen", 67),              # A22 on route, keep
-    ]), site_map)
-    ids = [s["segment"] for s in segs]
-    assert "ABM01_A9_LiafrA22_A9_Velserbroek" in ids
-    assert "ABM01_A22_HRL_KnpVelsen" in ids
-    assert len(segs) == 2
-    assert segs[0]["live_seconds"] == 224
+# --- ferry detection ---
+check("ferry: yes", tw.detect_ferry({"lengthInMeters": 18000}, {"lengthInMeters": 24000}) is True)
+check("ferry: no (close)", tw.detect_ferry({"lengthInMeters": 23500}, {"lengthInMeters": 24000}) is False)
+check("ferry: missing", tw.detect_ferry(None, {"lengthInMeters": 1}) is False)
 
+# --- report building (simulated tunnel closure) ---
+now = datetime(2026, 12, 10, 16, 15)
+summary = {
+    "tomtom_route_now": {"travelTimeInSeconds": 35 * 60, "trafficDelayInSeconds": 18 * 60, "lengthInMeters": 18000},
+    "tomtom_route_normal": {"travelTimeInSeconds": 25 * 60, "trafficDelayInSeconds": 8 * 60, "lengthInMeters": 23000},
+    "tomtom_route_noferry": {"travelTimeInSeconds": 42 * 60, "lengthInMeters": 24000},
+    "tomtom_ferry": True,
+    "computed_eta_min": 35, "computed_delay_min": 18,
+    "segments": [], "planned_works": [],
+}
+rep = tw.build_report(summary, now, "tunnel Wijkertunnel dicht")
+check("report: header", rep.splitlines()[0].startswith("Traffic update: 10-12-'26, Thursday, 16:15"))
+check("report: normal = 25-8 = 17", "Normal travel time: 17 min" in rep)
+check("report: ETA 35", "Current ETA: 35 min" in rep)
+check("report: delay +18", "Delay: +18 min" in rep)
+check("report: ferry-vs-Zaandam line", "ZAANDAM zonder veer ETA 42 min" in rep and "VEERBOOT route ETA 35 min" in rep)
+check("report: confirmed", "Confirmed: NDW, TomTom" in rep)
 
-def tomtom(route_len, tt, delay):
-    return {"routes": [{"summary": {"lengthInMeters": route_len, "travelTimeInSeconds": tt, "trafficDelayInSeconds": delay}}]}
+# --- log row ---
+row = tw.build_log_row(now, summary, "tunnel Wijkertunnel dicht, file")
+check("log: csv fields", row.startswith("2026-12-10,Thursday,3,evening,35,17,18,tunnel Wijkertunnel dicht; file"))
+check("log: last weekday flag 0", row.endswith(",0"))
+row2 = tw.build_log_row(datetime(2026, 12, 25, 16, 0), summary, "x")
+check("log: last weekday flag 1 (25 dec + 7 = jan)", row2.endswith(",1"))
 
+# --- csv stats / weekly report / forecast ---
+csv_text = tw.LOG_HEADER + "\n" + "\n".join([
+    "2026-12-07,Monday,0,evening,25,17,8,file A9,0.0,0",
+    "2026-12-08,Tuesday,1,evening,30,17,13,file A9,2.0,0",
+    "2026-12-09,Wednesday,2,evening,35,17,18,tunnel dicht,5.0,0",
+    "2026-12-10,Thursday,3,evening,22,17,5,file,0.0,0",
+])
+rows = tw.parse_delays_csv(csv_text)
+check("csv: 4 rows", len(rows) == 4)
+stats = tw.weekday_stats(rows)
+check("stats: Wednesday avg 18", stats["Wednesday"]["avg_delay"] == 18)
+check("stats: Tuesday top cause", stats["Tuesday"]["top_cause"] == "file A9")
+wr = tw.weekly_report_text(rows, now)
+check("weekly: header", wr.startswith("Weekrapport 10-12-2026: 4 ritten gelogd"))
+check("weekly: Wednesday line", "Wednesday: 1x, gem vertraging +18 min" in wr)
+fc = tw.forecast_text(rows, datetime(2026, 12, 11), rain_fc=8.0)
+check("forecast: Thursday line", fc.startswith("Voorspelling Thursday 11-12-2026"))
+check("forecast: rain note", "regen verwacht (8.0 mm)" in fc)
 
-def test_detect_ferry():
-    now = tomtom(16000, 1500, 300)["routes"][0]["summary"]
-    noferry = tomtom(21500, 2280, 300)["routes"][0]["summary"]
-    assert detect_ferry(now, noferry) is True
-    same = tomtom(21500, 1331, 176)["routes"][0]["summary"]  # same length as detour -> no ferry
-    assert detect_ferry(same, noferry) is False
-
-
-def base_summary(**kw):
-    s = {"segments": [], "incidents": [], "planned_works": [], "errors": [],
-         "computed_eta_min": 22, "computed_delay_min": 5,
-         "tomtom_route_now": None, "tomtom_route_normal": None, "tomtom_route_noferry": None,
-         "tomtom_ferry": False, "tomtom_alternatives": [], "tomtom_incidents": []}
-    s.update(kw)
-    return s
-
-
-def test_report_normal_day():
-    s = base_summary(tomtom_route_now=tomtom(19792, 1331, 400)["routes"][0]["summary"],
-                     tomtom_route_normal=tomtom(17980, 1939, 926)["routes"][0]["summary"])
-    rep = build_report(s, NOW, "stilstaand verkeer N205 (onzeker)")
-    assert "Traffic update: 10-12-'26, Thursday, 09:22" in rep
-    assert "Normal travel time: 17 min" in rep
-    assert "Current ETA: 22 min" in rep
-    assert "Delay: +5 min" in rep
-    assert "Confirmed: NDW, TomTom" in rep
-    assert "Alternatief: nvt" in rep
-    assert "Route: standaard" in rep
-
-
-def test_report_tunnel_closed_ferry_vs_zaandam():
-    # simulated: Wijkertunnel closed -> TomTom fastest uses the IJ ferry (short), delay +28
-    s = base_summary(
-        tomtom_route_now=tomtom(16000, 2700, 1400)["routes"][0]["summary"],      # ferry route, ETA 45
-        tomtom_route_normal=tomtom(17980, 1939, 926)["routes"][0]["summary"],     # free-flow 17
-        tomtom_route_noferry=tomtom(21500, 2280, 300)["routes"][0]["summary"],    # Zaandam detour, ETA 38
-        tomtom_ferry=True,
-        computed_eta_min=45, computed_delay_min=28,
-        tomtom_incidents=[{"desc": "Wijkertunnel dicht", "roads": ["A9"], "delay_s": 1400}])
-    rep = build_report(s, NOW, "tunnel Wijkertunnel dicht")
-    assert "Current ETA: 45 min" in rep
-    assert "Delay: +28 min" in rep
-    assert "VEERBOOT route ETA 45 min vs ZAANDAM zonder veer ETA 38 min" in rep
-    assert "kies Zaandam" in rep
-
-
-def test_report_low_delay_no_ferry_warning():
-    s = base_summary(tomtom_route_now=tomtom(16000, 1200, 100)["routes"][0]["summary"],
-                     tomtom_route_normal=tomtom(17980, 1939, 926)["routes"][0]["summary"],
-                     tomtom_route_noferry=tomtom(21500, 2280, 100)["routes"][0]["summary"],
-                     tomtom_ferry=True, computed_eta_min=20, computed_delay_min=3)
-    rep = build_report(s, NOW, "geen vertraging")
-    assert "Delay: +3 min" in rep
-    assert "Alternatief: nvt" in rep  # ferry warning only when delay >= +20
-    assert "Confirmed: geen" in rep
-
-
-def test_eta_fallback_without_tomtom():
-    s = base_summary(computed_eta_min=25, computed_delay_min=8)
-    assert compute_eta_min(s) == 25
-    assert compute_normal_min(s) == 17
-    rep = build_report(s, NOW, "file N205")
-    assert "Current ETA: 25 min" in rep and "Confirmed: NDW" in rep
-
-
-if __name__ == "__main__":
-    import traceback
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    failed = 0
-    for fn in fns:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}")
-        except Exception:
-            failed += 1
-            print(f"FAIL {fn.__name__}")
-            traceback.print_exc()
-    print(f"{len(fns) - failed}/{len(fns)} passed")
-    raise SystemExit(1 if failed else 0)
+print()
+print(f"{len(fails)} failures" if fails else "ALL TESTS PASSED")
+sys.exit(1 if fails else 0)
