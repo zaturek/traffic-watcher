@@ -4,7 +4,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from traffic_watcher import (DAYS, parse_ndw_config, parse_ndw_data, parse_tomtom_route,
                              detect_ferry, build_report, compute_eta_min, compute_normal_min,
                              build_log_row, parse_delays_csv, weekday_stats, weekly_report_text,
-                             forecast_text, is_last_weekday_of_month, LOG_HEADER)
+                             forecast_text, is_last_weekday_of_month, amsterdam_offset_hours,
+                             LOG_HEADER)
 
 AMS = timezone(timedelta(hours=1))
 NOW = datetime(2026, 12, 10, 9, 22, tzinfo=AMS)  # Thursday
@@ -130,6 +131,16 @@ def test_build_log_row():
 def test_is_last_weekday_of_month():
     assert is_last_weekday_of_month(datetime(2026, 12, 31, tzinfo=AMS)) is True   # Thursday
     assert is_last_weekday_of_month(datetime(2026, 12, 10, tzinfo=AMS)) is False
+
+
+def test_amsterdam_offset_hours():
+    # winter -> UTC+1, summer -> UTC+2 (EU DST boundaries 2026: 29 Mar / 25 Oct, 01:00 UTC)
+    assert amsterdam_offset_hours(datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)) == 1
+    assert amsterdam_offset_hours(datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)) == 2
+    assert amsterdam_offset_hours(datetime(2026, 3, 29, 0, 59, tzinfo=timezone.utc)) == 1
+    assert amsterdam_offset_hours(datetime(2026, 3, 29, 1, 0, tzinfo=timezone.utc)) == 2
+    assert amsterdam_offset_hours(datetime(2026, 10, 25, 0, 59, tzinfo=timezone.utc)) == 2
+    assert amsterdam_offset_hours(datetime(2026, 10, 25, 1, 0, tzinfo=timezone.utc)) == 1
 
 
 def sample_csv():
