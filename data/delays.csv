@@ -6,3 +6,4 @@ date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,l
 2026-12-11,Friday,4,evening,18,18,0,congestion N201 Cruquius-Oost (uncertain),0.9,0
 2026-12-14,Monday,0,morning,15,15,0,no delay,3.3,0
 2026-12-14,Monday,0,evening,18,18,0,congestion N200 Haarlem-Noord (uncertain),3.6,0
+2026-12-15,Tuesday,1,morning,15,15,0,no delay,0.0,0
