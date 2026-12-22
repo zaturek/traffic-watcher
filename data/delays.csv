@@ -16,3 +16,4 @@ date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,l
 2026-12-18,Friday,4,evening,17,17,0,no delay,0.9,0
 2026-12-21,Monday,0,morning,15,15,0,no delay,1.5,0
 2026-12-21,Monday,0,evening,17,17,0,congestion A9 Haarlem-Zuid - N205 (uncertain),0.0,0
+2026-12-22,Tuesday,1,morning,15,15,0,no delay,1.5,0
