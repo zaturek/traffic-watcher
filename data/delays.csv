@@ -22,3 +22,4 @@ date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,l
 2026-12-23,Wednesday,2,evening,17,17,0,congestion A9 Rottepolderplein (uncertain),0.5,0
 2026-12-24,Thursday,3,morning,15,15,0,no delay,4.7,0
 2026-12-24,Thursday,3,evening,17,17,0,congestion A22 Beverwijk (uncertain),6.8,0
+2026-12-25,Friday,4,morning,15,15,0,no delay,0.0,1
