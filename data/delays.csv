@@ -28,3 +28,4 @@ date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,l
 2026-12-28,Monday,0,evening,17,17,0,congestion A9 Beverwijk (uncertain),1.1,1
 2026-12-29,Tuesday,1,morning,15,15,0,no delay,0.0,1
 2026-12-29,Tuesday,1,evening,17,17,0,congestion A9 Beverwijk (uncertain),1.1,1
+2026-12-30,Wednesday,2,morning,15,15,0,no delay,6.7,1
