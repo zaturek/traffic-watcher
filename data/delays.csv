@@ -32,3 +32,4 @@ date,weekday_name,weekday,direction,eta_min,normal_min,delay_min,cause,rain_mm,l
 2026-12-30,Wednesday,2,evening,17,17,0,congestion A9 Velsenbroek (uncertain),9.4,1
 2026-12-31,Thursday,3,morning,15,15,0,no delay,6.3,1
 2026-12-31,Thursday,3,evening,16,16,0,no delay,5.0,1
+2027-01-01,Friday,4,morning,15,15,0,no delay,10.4,0
